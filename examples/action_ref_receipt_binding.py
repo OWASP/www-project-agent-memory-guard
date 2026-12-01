@@ -50,6 +50,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import re
 import sys
 import urllib.request
 
@@ -70,9 +71,21 @@ def _jcs_encode(fields: dict[str, str]) -> bytes:
     return json.dumps(dict(sorted(fields.items())), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
+
+
 def compute_action_ref(agent_id: str, action_type: str, scope: str, timestamp: str) -> str:
-    payload = {"agent_id": agent_id, "action_type": action_type, "scope": scope, "timestamp": timestamp}
-    return hashlib.sha256(_jcs_encode(payload)).hexdigest()
+    """Refuses (ValueError) anything outside the profile's domain instead of
+    hashing it: empty or non-ASCII field values, and any timestamp that is not
+    RFC 3339 UTC with exactly 3 fractional digits. A conformant verifier refuses
+    those inputs too, so emitting a digest for them would not be recomputable."""
+    fields = {"agent_id": agent_id, "action_type": action_type, "scope": scope, "timestamp": timestamp}
+    for name, value in fields.items():
+        if not isinstance(value, str) or value == "" or not value.isascii():
+            raise ValueError(f"{name}: empty or non-ASCII value is outside the action-ref-v1 domain")
+    if not _TS.fullmatch(timestamp):
+        raise ValueError("timestamp: not RFC 3339 UTC with 3 fractional digits")
+    return hashlib.sha256(_jcs_encode(fields)).hexdigest()
 
 
 def format_timestamp(dt: datetime.datetime) -> str:
