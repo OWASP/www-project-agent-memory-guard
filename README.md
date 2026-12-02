@@ -24,7 +24,7 @@
 
 <div align="center">
 
-### 📦 33,924 PyPI downloads · 21,697 installs · 55,621 total
+### 📦 34,583 PyPI downloads · 21,966 installs · 56,549 total
 
 [![GitHub stars](https://img.shields.io/github/stars/OWASP/www-project-agent-memory-guard?style=social)](https://github.com/OWASP/www-project-agent-memory-guard) [![GitHub forks](https://img.shields.io/github/forks/OWASP/www-project-agent-memory-guard?style=social)](https://github.com/OWASP/www-project-agent-memory-guard/fork) [![agent-memory-guard on PyPI](https://pepy.tech/badge/agent-memory-guard)](https://pepy.tech/project/agent-memory-guard) [![langchain-agent-memory-guard on PyPI](https://pepy.tech/badge/langchain-agent-memory-guard)](https://pepy.tech/project/langchain-agent-memory-guard) [![GitHub Clones](https://img.shields.io/badge/dynamic/json?color=success&label=Clones&query=count&url=https://gist.githubusercontent.com/vgudur-dev/c04e12f68c363625faf12faaf03a03ca/raw/clone.json&logo=github)](https://github.com/OWASP/www-project-agent-memory-guard) [![Unique Cloners](https://img.shields.io/badge/dynamic/json?color=success&label=Unique%20Cloners&query=uniques&url=https://gist.githubusercontent.com/vgudur-dev/c04e12f68c363625faf12faaf03a03ca/raw/clone.json&logo=github)](https://github.com/OWASP/www-project-agent-memory-guard/graphs/traffic)
 
