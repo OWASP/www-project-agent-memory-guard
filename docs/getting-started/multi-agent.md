@@ -160,6 +160,9 @@ belongs to nobody, so it is denied.
   detected. Keep anything agents iterate on together in a shared key.
 - **Labels live in memory.** `snapshot()` and `rollback()` keep class labels and
   last writers, but a new guard over the same store starts without them.
+- **Use one guard per store.** A second guard over the same store does not see
+  the first guard's labels, locks or events, so class gates can be bypassed
+  through it.
 - **Adapters.** Framework adapters don't pass the agent yet; wrap each agent's
   step in `with guard.as_agent(...)`. Some adapter paths read the backing store
   directly, so access rules don't cover them: CrewAI `GuardedMemory.search()`,
