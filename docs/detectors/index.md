@@ -13,7 +13,7 @@ Agent Memory Guard uses a modular detector architecture. Each detector specializ
 | [Excessive Autonomy](excessive-autonomy.md) | Agent overreach | MEDIUM–HIGH | ASI-09 |
 | [Cross-Task Contamination](cross-task.md) | Task boundary violation | MEDIUM–HIGH | ASI-06 |
 | [Self-Reinforcement](self-reinforcement.md) | Feedback loop manipulation | MEDIUM–HIGH | ASI-06 |
-| [ML-Based Detection](ml-detection.md) | Advanced injection (DistilBERT) | HIGH–CRITICAL | ASI-03 |
+| [ML-Based Detection](ml-detection.md) | Advanced injection (DeBERTa-v3) | HIGH–CRITICAL | ASI-03 |
 | Size Anomaly | Unusually large values | LOW–MEDIUM | ASI-06 |
 | Rapid Change | Suspicious write frequency | LOW–MEDIUM | ASI-06 |
 
@@ -25,9 +25,11 @@ Each detector implements the `Detector` interface:
 from agent_memory_guard.detectors.base import Detector, DetectionResult
 
 class MyDetector(Detector):
-    def detect(self, key: str, value: any, **context) -> DetectionResult:
-        # Analyze the key-value pair
-        # Return DetectionResult with is_threat, severity, message
+    name = "my_detector"
+
+    def inspect(self, key: str, value: any, *, operation: str) -> DetectionResult:
+        # Analyze the key, value, and operation
+        # Return DetectionResult with matched, severity, and message
         ...
 ```
 
@@ -63,28 +65,32 @@ You can create custom detectors by implementing the `Detector` base class:
 
 ```python
 from agent_memory_guard.detectors.base import Detector, DetectionResult
+from agent_memory_guard.events import Severity
 
 class CompanyPolicyDetector(Detector):
     """Detect violations of company-specific memory policies."""
 
     name = "CompanyPolicyDetector"
 
-    def detect(self, key: str, value: any, **context) -> DetectionResult:
+    def inspect(self, key: str, value: any, *, operation: str) -> DetectionResult:
         if "CONFIDENTIAL" in str(value).upper():
             return DetectionResult(
-                is_threat=True,
                 detector=self.name,
-                severity="high",
+                matched=True,
+                severity=Severity.HIGH,
                 message="Confidential data should not be stored in agent memory",
             )
-        return DetectionResult(is_threat=False, detector=self.name)
+        return DetectionResult(detector=self.name, matched=False)
 ```
 
 Register it with the guard:
 
 ```python
+from agent_memory_guard import MemoryGuard
+from agent_memory_guard.detectors.injection import PromptInjectionDetector
+
 guard = MemoryGuard(detectors=[
-    *MemoryGuard.default_detectors(),
+    PromptInjectionDetector(),
     CompanyPolicyDetector(),
 ])
 ```
