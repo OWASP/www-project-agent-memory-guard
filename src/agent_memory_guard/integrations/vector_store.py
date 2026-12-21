@@ -187,8 +187,14 @@ class GuardedVectorMemory:
 
     def search(self, query: str, *, principal: str | None = None) -> list[VectorRecord]:
         """Keep rank and routing information while replacing the entire text payload."""
+        return self.filter_results(self._search(query), principal=principal)
+
+    def filter_results(
+        self, hits: Iterable[VectorRecord], *, principal: str | None = None
+    ) -> list[VectorRecord]:
+        """Apply the same read gate to an application's existing ranked results."""
         results = []
-        for hit in self._search(query):
+        for hit in hits:
             key = _key(hit)
             with self._store.bind(hit, self._resolve):
                 try:
