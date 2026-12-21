@@ -209,3 +209,40 @@ def test_token_and_character_limits_before_detector():
         m.search("q")
     with pytest.raises(ValueError):
         m.add([VectorRecord("id", "z" * 2049)])
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        None,
+        VectorRecord("", "text"),
+        VectorRecord("id", "ok", score=float("nan")),
+        VectorRecord("id", "ok", metadata=None),
+    ],
+)
+def test_reject_malformed_records(row):
+    rows = []
+    m = memory(rows)
+    with pytest.raises(ValueError):
+        m.add([row])
+    assert not rows
+    rows.append(row)
+    with pytest.raises(ValueError):
+        m.search("q")
+
+
+def test_backend_failure_is_not_a_successful_write():
+    m = GuardedVectorMemory(lambda record: False, lambda q: [], policy=Policy.strict())
+    with pytest.raises(TypeError):
+        m.add([VectorRecord("id", "ok")], principal="alice")
+    assert m.guard.written_by("id") is None
+
+
+def test_search_exception_does_not_return_partial_results():
+    def search(query):
+        yield VectorRecord("id", "ok")
+        raise OSError("interrupted")
+
+    m = GuardedVectorMemory(print, search, policy=Policy.strict())
+    with pytest.raises(OSError):
+        m.search("q")

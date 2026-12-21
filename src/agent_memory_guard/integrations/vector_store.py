@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from math import isfinite
 from threading import RLock
 from typing import Any
 
@@ -91,6 +92,17 @@ def _text(value: Any) -> str:
     return value
 
 
+def _key(record: VectorRecord) -> str:
+    # Reject raw SDK objects or subclasses that could retain uninspected fields.
+    if type(record) is not VectorRecord or not isinstance(record.metadata, Mapping):
+        raise ValueError("Expected a normalized VectorRecord with routing metadata")
+    if record.score is not None and (
+        type(record.score) not in (float, int) or not isfinite(record.score)
+    ):
+        raise ValueError("Invalid similarity score")
+    return _text(record.key)
+
+
 class GuardedVectorMemory:
     """Synchronous callbacks. Insert must embed approved text and raise on failure."""
 
@@ -156,7 +168,7 @@ class GuardedVectorMemory:
         """Return ordered decisions. Technical failures interrupt the batch."""
         actions = []
         for record in records:
-            key = _text(record.key)
+            key = _key(record)
             text = self._bounded(record.text)
             with self._store.bind(record):
                 try:
@@ -177,7 +189,7 @@ class GuardedVectorMemory:
         """Keep rank and routing information while replacing the entire text payload."""
         results = []
         for hit in self._search(query):
-            key = _text(hit.key)
+            key = _key(hit)
             with self._store.bind(hit, self._resolve):
                 try:
                     text = self.guard.read(key, principal=principal, sink="vector")
