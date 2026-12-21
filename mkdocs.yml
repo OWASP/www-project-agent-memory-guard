@@ -88,6 +88,7 @@ nav:
       - ML-Based Detection: detectors/ml-detection.md
   - Integrations:
       - Overview: integrations/index.md
+      - Vector memory: integrations/vector-memory.md
       - LangChain: integrations/langchain.md
       - CrewAI: integrations/crewai.md
       - LlamaIndex: integrations/llamaindex.md
