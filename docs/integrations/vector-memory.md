@@ -36,6 +36,10 @@ Replace the list callbacks with your synchronous insert and ranked search. Inser
 
 Search must enforce backend permissions and map results to VectorRecord in rank order. Authenticate the principal in your application and configure Policy.with_access for key authorization. Strict content rules alone do not isolate tenants. Access checks precede external resolution. The wrapper preserves scores and relative order without fetching replacements for withheld hits.
 
+If your application already runs search, pass its ranked VectorRecord iterable to
+`memory.filter_results(hits, principal="alice")`. This performs the same guarded reads
+without issuing another query. LangChain users can [wrap an existing vector store](langchain.md#guard-a-vector-store).
+
 ## External documents and context
 
 Supply `resolve_text` when hits contain references. It replaces inline text on every read. Return the actual string or raise. Verify the key, tenant, document version and permissions against trusted data. Avoid resolving a second time for display. For example, given an application function that loads authorized, versioned chunks and raises on missing data, use these callbacks.
