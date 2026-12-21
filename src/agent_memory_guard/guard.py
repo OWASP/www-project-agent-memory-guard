@@ -111,6 +111,9 @@ class MemoryGuard:
         >>> guard.write("session.notes", "Safe memory content")
     """
 
+    # External retrieval adapters may require complete inspection before release.
+    _fail_closed = False
+
     def __init__(
         self,
         store: MemoryStore | None = None,
@@ -1039,6 +1042,18 @@ class MemoryGuard:
             )
             raise PolicyViolation(f"Read of '{key}' blocked by policy", key=key)
 
+        if decision == Action.QUARANTINE and self._fail_closed:
+            self._emit(
+                detector=_blocking_detector(verdicts),
+                severity=worst,
+                action=decision,
+                operation="read",
+                key=key,
+                message="Quarantined read withheld",
+                metadata={"sink": sink},
+            )
+            raise PolicyViolation(f"Read of '{key}' quarantined", key=key)
+
         if decision == Action.REDACT:
             value, unredactable = self._redact(value, redacting)
             if unredactable:
@@ -1353,6 +1368,17 @@ class MemoryGuard:
                 result = detector.inspect(key, value, operation=operation)
             except Exception as exc:  # detectors must never break the agent
                 name = getattr(detector, "name", type(detector).__name__)
+                if self._fail_closed:
+                    self._emit(
+                        detector=name,
+                        severity=Severity.HIGH,
+                        action=Action.BLOCK,
+                        operation=operation,
+                        key=key,
+                        message="Inspection failed",
+                        metadata={"detector_error": True, "error_type": type(exc).__name__},
+                    )
+                    raise RuntimeError("Detector inspection failed") from exc
                 log.exception("Detector %s raised", name)
                 self._step("detector", name, f"raised {type(exc).__name__}; skipped")
                 # The verdict is dropped so a broken detector can't stop the
