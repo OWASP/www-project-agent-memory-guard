@@ -1,4 +1,4 @@
-"""Optional LangChain vector operations using the generic vector memory guard."""
+"""LangChain vector store and retriever adapters."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ class GuardedVectorStore:
         *,
         ids: Sequence[str] | None = None,
     ) -> list[str]:
-        """Validate batch alignment before embedding any approved record."""
+        """Return the IDs of saved texts in input order."""
         if isinstance(texts, (str, bytes)) or isinstance(ids, (str, bytes)):
             raise ValueError("Pass a sequence of texts and a sequence of IDs")
         values = list(texts)
@@ -107,12 +107,10 @@ class GuardedVectorStore:
             raise ValueError("Expected nonempty string IDs")
         if len(set(keys)) != len(keys):
             raise ValueError("Duplicate IDs in batch")
-        records = [
-            VectorRecord(
-                key, values[i], self._metadata(metadatas[i]) if metadatas is not None else {}
-            )
-            for i, key in enumerate(keys)
-        ]
+        records = []
+        for i, (key, text) in enumerate(zip(keys, values)):
+            metadata = self._metadata(metadatas[i]) if metadatas is not None else {}
+            records.append(VectorRecord(key, text, metadata))
         actions = self._memory.add(
             records, principal=self._principal, source_class=self._source_class, cls=self._cls
         )

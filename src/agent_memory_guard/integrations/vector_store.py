@@ -36,7 +36,7 @@ class _VectorGuard(MemoryGuard):
 
 
 class _BoundaryStore:
-    """Expose one hit or one pending insert to the ordinary guard pipeline."""
+    """A MemoryStore scoped to one search hit or pending insert."""
 
     def __init__(self, insert: Callable[[VectorRecord], None]) -> None:
         self.insert: Callable[[VectorRecord], Any] = insert
@@ -72,8 +72,8 @@ class _BoundaryStore:
     def set(self, key: str, value: Any) -> None:
         if self.record is None or self.record.key != key or self.resolve is not None:
             raise RuntimeError("No pending vector insert")
-        outcome: Any = self.insert(replace(self.record, text=_text(value)))
-        if outcome is not None:
+        approved = replace(self.record, text=_text(value))
+        if self.insert(approved) is not None:
             raise TypeError("insert must return None on success and raise on failure")
 
     def delete(self, key: str) -> None:
@@ -147,9 +147,8 @@ class GuardedVectorMemory:
         return text
 
     def _resolve(self, hit: VectorRecord) -> str:
-        text = self._bounded(
-            self._resolve_text(hit) if self._resolve_text is not None else hit.text
-        )
+        raw = hit.text if self._resolve_text is None else self._resolve_text(hit)
+        text = self._bounded(raw)
         if self._expand is None:
             return text
         passage = self._bounded(self._expand(replace(hit, text=text)))
@@ -186,13 +185,13 @@ class GuardedVectorMemory:
         return actions
 
     def search(self, query: str, *, principal: str | None = None) -> list[VectorRecord]:
-        """Keep rank and routing information while replacing the entire text payload."""
+        """Return approved hits in backend order."""
         return self.filter_results(self._search(query), principal=principal)
 
     def filter_results(
         self, hits: Iterable[VectorRecord], *, principal: str | None = None
     ) -> list[VectorRecord]:
-        """Apply the same read gate to an application's existing ranked results."""
+        """Inspect previously retrieved hits without repeating the search."""
         results = []
         for hit in hits:
             key = _key(hit)

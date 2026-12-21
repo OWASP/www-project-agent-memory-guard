@@ -147,29 +147,40 @@ def test_access_before_resolution_and_context():
     policy = Policy.strict().with_access(
         AccessRule("tenant", keys=["a.*"], writers=["alice"], readers=["alice"])
     )
-    rows = [VectorRecord("b.0"), VectorRecord("a.1")]
+    rows = [VectorRecord("b.doc.1"), VectorRecord("a.doc.1"), VectorRecord("a.other.1")]
+    chunks = {
+        "a.doc.0": "first",
+        "a.doc.1": "second",
+        "a.other.0": "third",
+        "a.other.1": "fourth",
+    }
 
     def resolve(hit):
-        calls.append(hit.key)
-        return "middle"
+        calls.append(("resolve", hit.key))
+        return chunks[hit.key]
 
     def expand(hit):
-        parts = {
-            ("a", "doc", 0): "start",
-            ("a", "doc", 1): hit.text,
-            ("a", "other", 0): "private",
-            ("b", "doc", 0): "private",
-        }
-        return " ".join(parts[("a", "doc", i)] for i in range(2))
+        calls.append(("expand", hit.key))
+        document, position = hit.key.rsplit(".", 1)
+        previous = chunks[f"{document}.{int(position) - 1}"]
+        return f"{previous} {hit.text}"
 
-    m = GuardedVectorMemory(
+    memory = GuardedVectorMemory(
         rows.append, lambda q: rows, policy=policy, resolve_text=resolve, expand=expand
     )
-    assert m.add([VectorRecord("a.2", "text")], principal="bob") == [Action.BLOCK]
-    assert m.search("q", principal="bob") == []
+    assert memory.add([VectorRecord("a.doc.2", "text")], principal="bob") == [Action.BLOCK]
+    assert memory.search("q", principal="bob") == []
     assert not calls
-    assert m.search("q", principal="alice") == [VectorRecord("a.1", "start middle")]
-    assert calls == ["a.1"]
+    assert memory.search("q", principal="alice") == [
+        VectorRecord("a.doc.1", "first second"),
+        VectorRecord("a.other.1", "third fourth"),
+    ]
+    assert calls == [
+        ("resolve", "a.doc.1"),
+        ("expand", "a.doc.1"),
+        ("resolve", "a.other.1"),
+        ("expand", "a.other.1"),
+    ]
 
 
 @pytest.mark.parametrize("passage", [None, "missing", "ok" + "x" * 20])

@@ -119,12 +119,35 @@ retriever = memory.as_retriever(k=2)
 assert retriever.invoke("Train timetable")[0].id == "team.schedule"
 ```
 
-- Use `add_documents` or `add_texts` for ingestion. Each accepted record goes to the backend separately. Explicit IDs take precedence over document IDs. Missing IDs get random UUIDs. Assign stable IDs yourself when access rules or provenance depend on them. The backend must honor the supplied ID and acknowledge it. An acknowledgement error can occur after a durable write. Reconcile before retrying.
-- Use `similarity_search` or `similarity_search_with_score` for direct reads. The latter keeps the backend's score convention, including distances. Filtering may return fewer than k results. Use `as_retriever(k=...)` for LangChain pipelines. Calling the raw store or its retriever bypasses these checks.
-- The corresponding `aadd_documents`, `aadd_texts`, `asimilarity_search`, `asimilarity_search_with_score` and retriever `ainvoke` use workers. Use a thread-safe synchronous provider. Cancelling an await does not undo a write.
-- Bind a trusted `principal`, an access policy and provider-specific `search_kwargs` at construction. Isolate stores by tenant and restrict writes at the backend too. The query goes directly to the provider. Review tracing and logging settings before sending sensitive data.
-- The adapter drops metadata by default on both writes and reads. Select trusted routing fields explicitly with `metadata_keys`. Only `page_content` is inspected. For external documents pass `resolve_text` and optionally `expand` as in the generic guide. The same application responsibilities apply to authorization, versioning and final context.
-- Check `memory.guard.events` and `memory.guard.quarantine` for policy outcomes. Each wrapper owns its guard state. Keep the instance for the lifetime of the protected memory session.
+### Saving and retrieving documents
+
+`add_documents` and `add_texts` return the IDs saved. Explicit IDs override
+document IDs. The adapter generates a UUID for each missing ID. Supply stable
+IDs when permissions or provenance depend on them. Each write must acknowledge
+the requested ID. If acknowledgement fails, check the backend before retrying
+because the write may already have succeeded.
+
+Use `similarity_search` for documents or `similarity_search_with_score` to keep
+the provider's scores or distances. Filtering happens after search, so fewer
+than `k` hits may survive. In a chain, pass `memory.as_retriever(k=...)`.
+The backend's own retriever bypasses the guard.
+
+The async methods `aadd_documents`, `aadd_texts`, `asimilarity_search`,
+`asimilarity_search_with_score` and `retriever.ainvoke` use worker threads.
+Choose a thread-safe provider. Cancelling an await cannot undo a write.
+
+### Access and metadata
+
+Bind the authenticated `principal`, access policy and backend filters
+(`search_kwargs`) when constructing the wrapper. Enforce tenant isolation
+on backend reads and writes. The provider receives the query directly, so
+review tracing settings before sending sensitive queries.
+
+Only `page_content` is inspected. Metadata is dropped in both directions
+unless you list trusted routing fields in `metadata_keys`. For references,
+follow the [external document example](vector-memory.md#external-documents-and-context).
+Keep the wrapper for the session to retain `memory.guard.events` and
+`memory.guard.quarantine`.
 
 ### Provider IDs
 

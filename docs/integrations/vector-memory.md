@@ -32,17 +32,28 @@ decisions = memory.add(
 context = [hit.text for hit in memory.search("trains", principal="alice")]
 ```
 
-Replace the list callbacks with your synchronous insert and ranked search. Insert receives an approved record. Generate a fresh embedding from its text, persist that exact text and vector together, return None on success and raise on failure. Never pass precomputed vectors or original payloads through metadata. Use stable tenant-qualified keys, validated numeric scores and trusted routing metadata only. Only text is inspected. Never render metadata, identifiers or scores as agent instructions. Inspect again after any downstream transformation or concatenation that adds text.
+Replace `rows.append` with a callback that embeds `record.text` and saves that
+text and vector together. Return `None` on success and raise on failure. Reusing
+an embedding made before redaction can leave the original content searchable.
 
-Search must enforce backend permissions and map results to VectorRecord in rank order. Authenticate the principal in your application and configure Policy.with_access for key authorization. Strict content rules alone do not isolate tenants. Access checks precede external resolution. The wrapper preserves scores and relative order without fetching replacements for withheld hits.
+Have the search callback restrict results to the authenticated tenant and return
+`VectorRecord` objects in rank order. If you already have the hits, call
+`memory.filter_results(hits, principal="alice")` to avoid a second query.
+LangChain users can [wrap an existing vector store](langchain.md#guard-a-vector-store).
 
-If your application already runs search, pass its ranked VectorRecord iterable to
-`memory.filter_results(hits, principal="alice")`. This performs the same guarded reads
-without issuing another query. LangChain users can [wrap an existing vector store](langchain.md#guard-a-vector-store).
+Configure `Policy.with_access` with stable, tenant-qualified keys. Authenticate
+the principal in your application. The guard checks key access before resolving
+a hit, but the backend has already run the search. Only `text` is inspected.
+Keep identifiers, scores and routing metadata out of the agent prompt. Inspect
+the final prompt again if later processing adds or joins text.
 
 ## External documents and context
 
-Supply `resolve_text` when hits contain references. It replaces inline text on every read. Return the actual string or raise. Verify the key, tenant, document version and permissions against trusted data. Avoid resolving a second time for display. For example, given an application function that loads authorized, versioned chunks and raises on missing data, use these callbacks.
+For a reference, supply `resolve_text` to load the current authorized text on
+each read. The example assumes `load_authorized_chunk` checks the tenant,
+document version and permissions on every call and raises on missing data.
+Return the inspected passage directly to the agent. A second fetch could
+return a different version.
 
 ```python
 def resolve(hit):
@@ -59,15 +70,53 @@ def expand(hit):
     return previous + "\n" + hit.text
 ```
 
-Pass `resolve_text=resolve, expand=expand` to the constructor. Handle first chunks explicitly in your resolver. Require authorization for every neighbor and select by document order within one tenant and version. Similarity rank gives no adjacency guarantee. The wrapper checks that the passage contains the resolved chunk and inspects the entire passage once **as the returned text**. Omit expansion for chunk-only inspection. Analysis-only context and dual passes are unsupported. Expansion may increase false positives. For immutable keys, a different passage fails the original integrity check. Use a separately versioned passage as the stored unit if needed.
+Pass `resolve_text=resolve` to inspect just the chunk. Add `expand=expand`
+to include its predecessor in document order. Similarity rank cannot tell
+you which chunk came before this one.
 
-## Enforcement and limits
+The guard inspects and returns the whole passage once. It rejects an expansion
+that omits the hit. Extra context can trigger false positives. If an immutable
+key has a baseline for the chunk alone, adding a neighbor will fail verification.
+Store a versioned passage under its own key when integrity must cover both.
 
-- Choose an explicit policy. Strict blocks known injection patterns and redacts recognized secrets. Permissive allows findings with events. Pass custom detectors via `detectors=` following MemoryGuard replacement semantics. Map custom detector names to rules explicitly.
-- Add returns ordered actions. Blocked writes skip insertion. Quarantined writes stay in the guard's in-process quarantine. Reads omit blocked and quarantined hits, including access denials. Unmaskable redactions quarantine writes or return the guard's fixed placeholder on reads. Check `memory.guard.events` for decisions with findings. Events describe inspection and access, never proof of durable storage.
-- Unlike ordinary guard operations, this adapter rejects raised detector errors and withholds read quarantine. Invalid or blank text, missing references, integrity errors and backend failures interrupt the operation. Batches are sequential and earlier successful inserts remain committed. Reserve PolicyViolation for policy decisions. Raise other exceptions for technical errors.
-- The default budget is 2,048 characters per chunk or expanded passage. Oversize inputs raise. Split before ingestion and align retrieval units to detector limits. For token-limited detectors supply `fits_detector(text)` that checks the exact tokenizer including special tokens without truncation. MLInjectionDetector requires this callback and caps input at 2,048 characters. Its own short-input skips, unavailable models and internally suppressed errors can still yield no finding. Monitor detector health separately.
-- One guard serializes inspection and persistence per record. Bound top-k and resolver cost. Stateful detectors can count attempts even when persistence fails. Classification, writer attribution and new immutable baselines follow successful insertion. Existing external records have no automatic baseline. These controls are local to the guard lifetime. Enforce consistency, immutability and durable provenance in the backend.
-- Use the guard for audit and task state. Whole-store snapshots, rollback, enumeration and direct guard storage operations are unsupported. Direct database calls bypass protection. No detector guarantees detection across chunk boundaries or protects numerical embeddings from manipulation.
+## Policy decisions
 
-Standalone RAG scans are useful for threat reports and filtering. This adapter runs configured MemoryGuard read and write policies, including access gates, stateful detectors and redaction.
+`add()` returns one action per input. Search keeps the backend's scores and
+relative order. It may return fewer hits than requested.
+
+| Decision | Write | Read |
+| --- | --- | --- |
+| Allow | Embed and save | Return the hit |
+| Block or access denied | Skip insertion | Omit the hit |
+| Quarantine | Hold in `memory.guard.quarantine` | Omit the hit |
+| Redact | Embed and save the masked text | Return masked text |
+| Redact without a usable redactor | Quarantine | Return `[REDACTED]` |
+
+`Policy.strict()` blocks recognized injection patterns and masks known secrets.
+`Policy.permissive()` records findings and allows the content. When replacing
+detectors with `detectors=`, check the policy rules for each detector name.
+Use `memory.guard.events` to review findings. Confirm persistence separately.
+
+## Limits and errors
+
+Blank or unresolved text, raised detector errors, integrity failures and backend
+errors interrupt the operation. Reserve `PolicyViolation` for policy decisions.
+In a batch, earlier successful writes remain committed. Stateful detectors may
+count failed attempts.
+
+The default `max_chars` is 2,048 per chunk or passage. Split large documents
+before ingestion. For token limits, supply `fits_detector(text)` using the
+model's tokenizer with special tokens included and truncation disabled.
+`MLInjectionDetector` requires this check and a character limit of at most
+2,048. It can skip short inputs or suppress model failures. Monitor model
+availability separately. Attacks split across chunks can go undetected.
+
+Each wrapper serializes inspection and insertion per record. Limit the number
+of hits and neighbor lookups. The guard records classification, writer and new
+immutable baselines after successful insertion. These live only for the guard's
+lifetime. Preexisting records lack automatic baselines. The backend must provide
+durable provenance, rollback and whole-index snapshots. Direct backend calls
+bypass the guard.
+
+For standalone threat reports and filtering, see the RAG scanner. Use this
+adapter when reads and writes need the same configured MemoryGuard policies.
