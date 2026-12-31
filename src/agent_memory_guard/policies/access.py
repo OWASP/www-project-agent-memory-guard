@@ -41,7 +41,7 @@ import fnmatch
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 from agent_memory_guard.classification import MemoryClass
 from agent_memory_guard.identity import check_id, is_valid_id
@@ -414,33 +414,11 @@ class AccessPolicy:
         current_class: MemoryClass | None = None,
         target_class: MemoryClass | None = None,
     ) -> bool:
-        """Fast path: the same answer as ``decide(...).allowed``, building nothing."""
-        if operation not in OPERATIONS:
-            raise ValueError(f"Unknown operation {operation!r}; expected one of {sorted(OPERATIONS)}")
-        reg = self._registry
-        if principal is not None and reg and principal not in reg:
-            return False
-        roles = reg.get(principal, _NO_ROLES) if principal is not None else _NO_ROLES
-        if operation in ADMIN_OPS:
-            return any(s.matches(principal, roles, None) for s in self._admin_sel)
-        writes = operation in WRITE_OPS
-        for rule in self.rules:
-            hit = rule.match(key)
-            if hit is not None:
-                sels = rule._writers if writes else rule._readers
-                if not any(s.matches(principal, roles, hit[1]) for s in sels):
-                    return False
-                break
-        else:
-            if self.default != "allow":
-                return False
-        if writes:
-            class_sel = self._class_sel
-            for cls in (current_class, target_class):
-                if cls is not None and cls in class_sel:
-                    if not any(s.matches(principal, roles, None) for s in class_sel[cls]):
-                        return False
-        return True
+        """Return the authorization verdict without allocating trace steps."""
+        return cast(bool, self._evaluate(
+            principal, operation, key, current_class=current_class,
+            target_class=target_class, record=False,
+        ))
 
     def decide(
         self,
@@ -458,96 +436,148 @@ class AccessPolicy:
         ``all_rules=False`` leaves out the rules that did not match, which is
         what an agent's own handle shows.
         """
+        return cast(AccessDecision, self._evaluate(
+            principal, operation, key, current_class=current_class,
+            target_class=target_class, via=via, all_rules=all_rules, record=True,
+        ))
+
+    def _evaluate(
+        self,
+        principal: str | None,
+        operation: str,
+        key: str,
+        *,
+        current_class: MemoryClass | None,
+        target_class: MemoryClass | None,
+        via: str = "explicit",
+        all_rules: bool = True,
+        record: bool,
+    ) -> bool | AccessDecision:
+        """Authoritative access algorithm shared by ``allows`` and ``decide``.
+
+        When ``record`` is False, diagnostic strings, ``TraceStep`` lists, and
+        ``AccessDecision`` objects are skipped without altering any condition.
+        """
         if operation not in OPERATIONS:
             raise ValueError(f"Unknown operation {operation!r}; expected one of {sorted(OPERATIONS)}")
-        steps: list[TraceStep] = []
-        who = principal or "<anonymous>"
-
-        def done(ok: bool, stage: str, why: str, rule: str | None = None,
-                 pattern: str | None = None, owner: str | None = None) -> AccessDecision:
-            return AccessDecision(ok, operation, key, principal, via, rule, pattern, owner,
-                                  why, stage, tuple(steps))
+        steps: list[TraceStep] | None = [] if record else None
 
         reg = self._registry
         if principal is not None and reg and principal not in reg:
+            if steps is None:
+                return False
             steps.append(TraceStep("registry", f"{principal!r} is not declared", "unknown"))
-            return done(False, "registry", f"unknown principal {principal!r}")
+            return AccessDecision(
+                False, operation, key, principal, via, None, None, None,
+                f"unknown principal {principal!r}", "registry", tuple(steps),
+            )
         roles = reg.get(principal, _NO_ROLES) if principal is not None else _NO_ROLES
-        if principal is not None and reg:
+        if steps is not None and principal is not None and reg:
             steps.append(TraceStep("registry", f"{principal} roles={sorted(roles)}", "declared"))
 
         if operation in ADMIN_OPS:
             admin_sel = self._admin_sel
-            allowed_by = self._describe(admin_sel)
             ok = any(s.matches(principal, roles, None) for s in admin_sel)
+            if steps is None:
+                return ok
+            allowed_by = self._describe(admin_sel)
             steps.append(TraceStep("admin", f"admins {allowed_by}", "match" if ok else "no match"))
+            who = principal or "<anonymous>"
             if not admin_sel:
-                return done(False, "admin", f"nobody may {operation}: {_NO_ADMINS}")
-            if ok:
-                return done(True, "admin", f"{who} is one of admins {allowed_by}")
-            return done(False, "admin", f"{operation} requires one of admins {allowed_by}")
+                why = f"nobody may {operation}: {_NO_ADMINS}"
+            elif ok:
+                why = f"{who} is one of admins {allowed_by}"
+            else:
+                why = f"{operation} requires one of admins {allowed_by}"
+            return AccessDecision(
+                ok, operation, key, principal, via, None, None, None,
+                why, "admin", tuple(steps),
+            )
 
         writes = operation in WRITE_OPS
-        acl = self._decide_rule(principal, roles, operation, key, writes, steps, all_rules)
-        allowed, stage, why, rule, pattern, owner = acl
-        if not allowed or not writes:
-            return done(allowed, stage, why, rule, pattern, owner)
-
-        class_sel = self._class_sel
-        for cls in dict.fromkeys(c for c in (current_class, target_class) if c is not None):
-            sels = class_sel.get(cls)
-            if sels is None:
-                continue
-            allowed_by = self._describe(sels)
-            ok = any(s.matches(principal, roles, None) for s in sels)
-            steps.append(TraceStep("class", f"{cls.value} writers {allowed_by}", "match" if ok else "no match"))
-            if not ok:
-                if not sels:
-                    why = (f"{who} may not {operation} class {cls.value}: nobody may change it, "
-                           f"because {_NO_ADMINS} and class_writers names nobody for it")
-                else:
-                    why = f"{who} may not {operation} class {cls.value} (class_writers {allowed_by})"
-                # Name what denied, not the key rule that allowed the operation.
-                return done(False, "class", why, f"class_writers[{cls.value}]", None, owner)
-        return done(allowed, stage, why, rule, pattern, owner)
-
-    def _decide_rule(
-        self,
-        principal: str | None,
-        roles: frozenset[str],
-        operation: str,
-        key: str,
-        writes: bool,
-        steps: list[TraceStep],
-        all_rules: bool,
-    ) -> tuple[bool, str, str, str | None, str | None, str | None]:
-        """The rule and default stages: (allowed, stage, reason, rule, pattern, owner)."""
-        who = principal or "<anonymous>"
-        list_name = "writers" if writes else "readers"
+        rule_name: str | None = None
+        pattern: str | None = None
+        owner: str | None = None
+        stage = ""
+        why = ""
         for rule in self.rules:
             hit = rule.match(key)
             if hit is None:
-                if all_rules:
+                if steps is not None and all_rules:
                     steps.append(TraceStep("rule", f"{rule.name} keys={list(rule.keys)}", "no match"))
                 continue
             pattern, owner = hit
             sels = rule._writers if writes else rule._readers
+            ok = any(s.matches(principal, roles, owner) for s in sels)
+            if steps is None:
+                if not ok:
+                    return False
+                break
+            list_name = "writers" if writes else "readers"
             raw = list(rule.writers if writes else rule.readers)
             bound = f" (owner={owner})" if owner is not None else ""
             steps.append(TraceStep("rule", f"{rule.name} keys={list(rule.keys)}", f"match {pattern!r}{bound}"))
-            ok = any(s.matches(principal, roles, owner) for s in sels)
             steps.append(TraceStep(list_name, str(raw), "match" if ok else "no match"))
+            who = principal or "<anonymous>"
             if ok:
-                return True, "rule", f"{who} is in {list_name} of {rule.name!r}", rule.name, pattern, owner
+                stage, rule_name = "rule", rule.name
+                why = f"{who} is in {list_name} of {rule.name!r}"
+                break
             why = f"{who} is not in {list_name} {raw} of {rule.name!r}"
             if owner is not None and not is_valid_id(owner):
                 why += f" ({owner!r} is not a valid agent id, so no agent owns it)"
-            return False, "rule", why, rule.name, pattern, owner
+            return AccessDecision(
+                False, operation, key, principal, via, rule.name, pattern, owner,
+                why, "rule", tuple(steps),
+            )
+        else:
+            ok = self.default == "allow"
+            if steps is None:
+                if not ok:
+                    return False
+            else:
+                steps.append(TraceStep("default", f"no access rule matches {key!r}", self.default))
+                why = f"no access rule covers {key!r}; default {self.default}"
+                stage = "default"
+                if not ok:
+                    return AccessDecision(
+                        False, operation, key, principal, via, None, None, None,
+                        why + " (add an AccessRule for it)", "default", tuple(steps),
+                    )
 
-        ok = self.default == "allow"
-        steps.append(TraceStep("default", f"no access rule matches {key!r}", self.default))
-        why = f"no access rule covers {key!r}; default {self.default}"
-        return ok, "default", why if ok else why + " (add an AccessRule for it)", None, None, None
+        if writes:
+            checked = (current_class,) if current_class == target_class else (current_class, target_class)
+            for cls in checked:
+                if cls is None:
+                    continue
+                class_sels = self._class_sel.get(cls)
+                if class_sels is None:
+                    continue
+                ok = any(s.matches(principal, roles, None) for s in class_sels)
+                if steps is None:
+                    if not ok:
+                        return False
+                    continue
+                allowed_by = self._describe(class_sels)
+                steps.append(TraceStep("class", f"{cls.value} writers {allowed_by}", "match" if ok else "no match"))
+                if not ok:
+                    who = principal or "<anonymous>"
+                    if not class_sels:
+                        why = (f"{who} may not {operation} class {cls.value}: nobody may change it, "
+                               f"because {_NO_ADMINS} and class_writers names nobody for it")
+                    else:
+                        why = f"{who} may not {operation} class {cls.value} (class_writers {allowed_by})"
+                    # Name what denied, not the key rule that allowed the operation.
+                    return AccessDecision(
+                        False, operation, key, principal, via, f"class_writers[{cls.value}]",
+                        None, owner, why, "class", tuple(steps),
+                    )
+        if steps is None:
+            return True
+        return AccessDecision(
+            True, operation, key, principal, via, rule_name, pattern, owner,
+            why, stage, tuple(steps),
+        )
 
 
 __all__ = ["AccessDecision", "AccessPolicy", "AccessRule", "Selector"]
