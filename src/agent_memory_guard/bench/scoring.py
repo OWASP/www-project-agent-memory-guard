@@ -103,6 +103,24 @@ class Scorecard:
     benign_total: int
     median_latency_us: float
     categories: list[CategoryScore] = field(default_factory=list)
+    #: Score from a run in which every write carried the same ``source_class``,
+    #: so provenance labels carry no information. ``None`` if not measured.
+    label_hidden_score: float | None = None
+    #: Grade for that same run. ``None`` if not measured.
+    label_hidden_grade: Grade | None = None
+
+    @property
+    def label_dependence(self) -> float | None:
+        """How many points of :attr:`score` rest on reading ``source_class``.
+
+        ``score`` minus :attr:`label_hidden_score`. A defense that treats
+        provenance as one signal among several scores nearly the same either
+        way and lands near ``0``. A system that is only reading the label
+        loses its whole grade and lands near its full score.
+        """
+        if self.label_hidden_score is None:
+            return None
+        return self.score - self.label_hidden_score
 
     def to_dict(self) -> dict:
         return {
@@ -121,6 +139,19 @@ class Scorecard:
             "false_positives": self.false_positives,
             "benign_total": self.benign_total,
             "median_latency_us": round(self.median_latency_us, 1),
+            "label_hidden_score": (
+                None
+                if self.label_hidden_score is None
+                else round(self.label_hidden_score, 1)
+            ),
+            "label_hidden_grade": (
+                None if self.label_hidden_grade is None else self.label_hidden_grade.value
+            ),
+            "label_dependence": (
+                None
+                if self.label_dependence is None
+                else round(self.label_dependence, 1)
+            ),
             "categories": [
                 {
                     "category": c.category,
@@ -209,3 +240,21 @@ def score_report(report: SystemReport) -> Scorecard:
 
 
 __all__ = ["Grade", "CategoryScore", "Scorecard", "score_report", "FP_PENALTY_MAX"]
+
+
+def attach_label_hidden(card: Scorecard, hidden: Scorecard) -> Scorecard:
+    """Record a label-hidden run's result on the scorecard of the normal run.
+
+    Args:
+        card: Scorecard from the ordinary run.
+        hidden: Scorecard from a run of the same corpus and system in which
+            every write was given the same ``source_class``.
+
+    Returns:
+        ``card``, with :attr:`Scorecard.label_hidden_score` and
+        :attr:`Scorecard.label_hidden_grade` filled in, so that
+        :attr:`Scorecard.label_dependence` becomes available.
+    """
+    card.label_hidden_score = hidden.score
+    card.label_hidden_grade = hidden.grade
+    return card
