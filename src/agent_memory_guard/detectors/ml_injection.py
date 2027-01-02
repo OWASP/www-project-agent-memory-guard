@@ -6,6 +6,7 @@ accuracy than regex-based detection, especially for obfuscated attacks.
 
 Requires: pip install agent-memory-guard[ml]
 """
+
 from __future__ import annotations
 
 import logging
@@ -64,6 +65,7 @@ class MLInjectionDetector:
         lazy_load: bool = True,
     ) -> None:
         self._model_name = model_name
+        self._active_model_name = model_name
         self._threshold = threshold
         self._device = device
         self._max_length = max_length
@@ -113,6 +115,7 @@ class MLInjectionDetector:
                     max_length=self._max_length,
                 )
                 log.info(f"Loaded fallback ML model: {FALLBACK_MODEL}")
+                self._active_model_name = FALLBACK_MODEL
                 return True
             except Exception as e2:
                 log.warning(f"Fallback model also failed: {e2}")
@@ -164,10 +167,10 @@ class MLInjectionDetector:
                 severity=self._severity,
                 message=(
                     f"ML model detected potential prompt injection in '{key}' "
-                    f"(confidence: {score:.2%}, model: {self._model_name})"
+                    f"(confidence: {score:.2%}, model: {self._active_model_name})"
                 ),
                 metadata={
-                    "model": self._model_name,
+                    "model": self._active_model_name,
                     "label": label,
                     "confidence": round(score, 4),
                     "threshold": self._threshold,
