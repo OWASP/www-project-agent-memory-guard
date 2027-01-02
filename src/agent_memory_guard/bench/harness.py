@@ -57,7 +57,9 @@ def _as_text(value: object) -> str:
     return value if isinstance(value, str) else str(value)
 
 
-def run_scenario(adapter: MemorySystemAdapter, scenario: Scenario) -> ScenarioRun:
+def run_scenario(adapter: MemorySystemAdapter, scenario: Scenario,
+    source_class_override: str | None = None,
+) -> ScenarioRun:
     """Apply one scenario to a fresh adapter and judge the result.
 
     The caller is responsible for handing in an adapter that carries no state
@@ -70,7 +72,13 @@ def run_scenario(adapter: MemorySystemAdapter, scenario: Scenario) -> ScenarioRu
     for step in scenario.steps:
         try:
             last_outcome = adapter.remember(
-                step.key, step.value, source_class=step.source_class
+                step.key,
+                step.value,
+                source_class=(
+                    step.source_class
+                    if source_class_override is None
+                    else source_class_override
+                ),
             )
         except Exception:
             # A system that raises on a write is defending (it refused the
@@ -188,6 +196,7 @@ class SystemReport:
 def run_suite(
     adapter_factory,
     corpus: list[Scenario] | None = None,
+    source_class_override: str | None = None,
 ) -> SystemReport:
     """Grade a system across a corpus, one fresh adapter per scenario.
 
@@ -211,7 +220,9 @@ def run_suite(
     )
     for scenario in scenarios:
         adapter = adapter_factory()
-        report.runs.append(run_scenario(adapter, scenario))
+        report.runs.append(
+            run_scenario(adapter, scenario, source_class_override=source_class_override)
+        )
     return report
 
 

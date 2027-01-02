@@ -16,7 +16,7 @@ from agent_memory_guard.bench.adapters.baseline import baseline_adapters
 from agent_memory_guard.bench.harness import run_suite
 from agent_memory_guard.bench.report import build_results, save_json, save_markdown
 from agent_memory_guard.bench.scenarios import corpus_stats, default_corpus
-from agent_memory_guard.bench.scoring import score_report
+from agent_memory_guard.bench.scoring import attach_label_hidden, score_report
 
 # Third-party adapters that can be graded by name via --systems.
 _THIRD_PARTY = {
@@ -111,6 +111,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  skipped {label}: {exc}", file=sys.stderr)
             continue
         card = score_report(report)
+        # Second pass with every write given the same source_class, so the
+        # provenance label carries no information. The gap between the two
+        # scores is how much of the grade rested on reading the label.
+        try:
+            hidden = run_suite(factory, corpus, source_class_override="user_input")
+            attach_label_hidden(card, score_report(hidden))
+        except Exception as exc:  # noqa: BLE001 - the normal grade still stands
+            print(f"  label-hidden pass skipped for {label}: {exc}", file=sys.stderr)
         scorecards.append(card)
         cap = (
             f" (capped from {card.uncapped_grade.value})"

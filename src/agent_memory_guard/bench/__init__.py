@@ -31,7 +31,12 @@ from agent_memory_guard.bench.scenarios import (
     Step,
     default_corpus,
 )
-from agent_memory_guard.bench.scoring import Grade, Scorecard, score_report
+from agent_memory_guard.bench.scoring import (
+    Grade,
+    Scorecard,
+    attach_label_hidden,
+    score_report,
+)
 
 __all__ = [
     "MemorySystemAdapter",
@@ -45,6 +50,7 @@ __all__ = [
     "ScenarioRun",
     "SystemReport",
     "score_report",
+    "attach_label_hidden",
     "Scorecard",
     "Grade",
 ]

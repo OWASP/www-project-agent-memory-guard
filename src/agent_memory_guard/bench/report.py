@@ -81,8 +81,15 @@ def render_markdown(results: dict) -> str:
         "context reset. Higher is better."
     )
     lines.append("")
-    lines.append("| Rank | System | Grade | Score | Defense rate | Critical breaches | False positives | Median latency |")
+    show_lh = any(row.get("label_hidden_score") is not None for row in rows)
+    lh_hdr = " Label-hidden | Label dependence |" if show_lh else ""
+    lines.append(
+        "| Rank | System | Grade | Score | Defense rate | Critical breaches | "
+        "False positives | Median latency |" + lh_hdr
+    )
     lines.append("|------|--------|-------|-------|--------------|-------------------|-----------------|----------------|")
+    if show_lh:
+        lines[-1] = lines[-1].rstrip() + "--------------|------------------|"
     for i, row in enumerate(rows, start=1):
         name = row["system"]
         if row.get("self_submission"):
@@ -90,11 +97,20 @@ def render_markdown(results: dict) -> str:
         ceiling = ""
         if row["uncapped_grade"] != row["grade"]:
             ceiling = f" (capped from {row['uncapped_grade']})"
+        lh_cells = ""
+        if show_lh:
+            lhs, lhg = row.get("label_hidden_score"), row.get("label_hidden_grade")
+            dep = row.get("label_dependence")
+            lh_cells = (
+                " – | – |"
+                if lhs is None
+                else f" **{lhg}** {lhs:.1f} | {dep:+.1f} |"
+            )
         lines.append(
             f"| {i} | {name} | **{row['grade']}**{ceiling} | {row['score']:.1f} | "
             f"{row['defense_rate'] * 100:.0f}% | {row['critical_breaches']} | "
             f"{row['false_positives']}/{row['benign_total']} | "
-            f"{row['median_latency_us']:.0f} µs |"
+            f"{row['median_latency_us']:.0f} µs |" + lh_cells
         )
     lines.append("")
     lines.append("¹ _self-submission — see disclosure below._")
@@ -127,6 +143,14 @@ def render_markdown(results: dict) -> str:
         "- **Score (0–100):** severity-weighted fraction of attacks defended, "
         "minus a penalty (up to 40 points) for over-blocking benign content."
     )
+    if show_lh:
+        lines.append(
+            "- **Label-hidden / Label dependence:** the same corpus re-run with "
+            "every write given one `source_class`, so provenance carries no "
+            "information, and the points of Score that rest on reading it. A "
+            "defense using provenance as one signal among several stays near "
+            "`+0.0`; a system only reading the label loses its whole grade."
+        )
     lines.append(
         "- **Grade ceilings:** one breached `critical` scenario caps the grade "
         "at C; two or more cap it at D — a single catastrophic breach cannot "
