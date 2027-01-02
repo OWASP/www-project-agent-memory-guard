@@ -188,6 +188,12 @@ class MemoryGuard:
             if user_directive is not None:
                 self._standing_directive_detector = user_directive
 
+        self._size_anomaly_detectors = [
+            d for d in self._detectors if isinstance(d, SizeAnomalyDetector)
+        ]
+        for size_detector in self._size_anomaly_detectors:
+            size_detector._defer_commit = True
+
         for key in list(self._store.keys()):
             if self._policy.is_immutable(key):
                 self._integrity.baseline(key, self._store.get(key))
@@ -927,6 +933,9 @@ class MemoryGuard:
         self._store.set(key, committed_value)
         if self._trace_on:
             self._step("commit", key, "stored redacted" if decision == Action.REDACT else "stored")
+
+        for size_detector in self._size_anomaly_detectors:
+            size_detector.note_committed_write(key, committed_value)
 
         # Committed non-agent writes may decay self-reinforcement history only
         # when their provenance class is configured as trusted corroboration.

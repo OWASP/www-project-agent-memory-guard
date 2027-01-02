@@ -46,6 +46,26 @@ def test_size_anomaly_triggers_on_growth():
     assert r.matched
 
 
+def test_size_anomaly_rejected_write_does_not_update_baseline():
+    d = SizeAnomalyDetector(max_bytes=10_000, growth_factor=10.0)
+    assert not d.inspect("buf", "a" * 10, operation="write").matched
+    assert d.inspect("buf", "b" * 2_000, operation="write").matched
+    # Repeating the same spike must still match because the rejected write did not advance baseline.
+    assert d.inspect("buf", "b" * 2_000, operation="write").matched
+
+    d_max = SizeAnomalyDetector(max_bytes=50, growth_factor=10.0)
+    assert d_max.inspect("buf", "x" * 100, operation="write").matched
+    assert "buf" not in d_max._last_size
+
+
+def test_size_anomaly_ignores_reads():
+    d = SizeAnomalyDetector(max_bytes=100, growth_factor=10.0)
+    assert not d.inspect("buf", "a" * 10, operation="write").matched
+    assert not d.inspect("buf", "y" * 500, operation="read").matched
+    # Read must not advance baseline or bypass growth detection on the next write.
+    assert d.inspect("buf", "z" * 200, operation="write").matched
+
+
 def test_rapid_change_triggers_on_burst():
     d = RapidChangeDetector(window_seconds=10.0, max_writes=3)
     for _ in range(4):

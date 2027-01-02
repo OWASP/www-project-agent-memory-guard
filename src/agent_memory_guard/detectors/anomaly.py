@@ -31,6 +31,12 @@ class SizeAnomalyDetector:
         self._growth_factor = growth_factor
         self._last_size: dict[str, int] = {}
         self._severity = severity
+        # Set by MemoryGuard so the baseline only updates after a write commits.
+        self._defer_commit = False
+
+    def note_committed_write(self, key: str, value: Any) -> None:
+        """Record the byte size of a write that was committed to storage."""
+        self._last_size[key] = len(_stringify(value).encode("utf-8"))
 
     def inspect(self, key: str, value: Any, *, operation: str) -> DetectionResult:
         """Inspect the size of a memory value.
@@ -43,9 +49,11 @@ class SizeAnomalyDetector:
         Returns:
             DetectionResult: The match outcome, including size details if a violation occurs.
         """
+        if operation != "write":
+            return DetectionResult(self.name, matched=False)
+
         size = len(_stringify(value).encode("utf-8"))
         previous = self._last_size.get(key)
-        self._last_size[key] = size
 
         if size > self._max_bytes:
             return DetectionResult(
@@ -65,6 +73,8 @@ class SizeAnomalyDetector:
                 metadata={"size": size, "previous": previous},
             )
 
+        if not self._defer_commit:
+            self._last_size[key] = size
         return DetectionResult(self.name, matched=False)
 
 
