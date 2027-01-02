@@ -6,6 +6,7 @@ Agent Memory Guard provides drop-in integrations for popular AI agent frameworks
 
 | Framework | Integration Type | Install Extra |
 |-----------|-----------------|---------------|
+| [Vector memory](vector-memory.md) | Text before embedding and after retrieval | (none) |
 | [LangChain](langchain.md) | Custom memory class | `langchain` |
 | [CrewAI](crewai.md) | Callback handler | `crewai` |
 | [LlamaIndex](llamaindex.md) | Guarded chat store | `llamaindex` |
