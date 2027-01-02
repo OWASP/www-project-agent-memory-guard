@@ -2,11 +2,12 @@
 anchor — the operator-side flow described by @vgudur-dev in
 OWASP/www-project-agent-memory-guard#43 (2026-11-01):
 
-    "write() accepts receipt_uri on every SecurityEvent so it can point at
-    an external receipt. The operator computes the action_ref, anchors it
-    wherever it wants, and passes the link — that's how you correlate the
-    guard's decision with the anchor. The core stays offline, no external
-    calls; anchoring is strictly outside the core."
+    "`write()` takes a `receipt_uri` argument, which is stored on each
+    `SecurityEvent` to point at an external receipt. An operator can compute an
+    `action_ref`, anchor it wherever they like, and pass the receipt link, so
+    the guard's decision and the anchor can be correlated. AMG's core stays
+    offline with no external calls, so anchoring to a particular service would
+    sit outside the core."
 
 This example plays the operator side of that contract end to end:
 
@@ -33,12 +34,12 @@ This example plays the operator side of that contract end to end:
 
 This script does NOT anchor automatically — anchoring spends real gas, and
 nothing should spend a reader's funds just by running an example. It prints
-the exact command to anchor yourself; pass the resulting tx hash back in to
-see the full receipt_uri binding:
+the exact command to anchor yourself; pass the resulting tx hash back in,
+with the timestamp the first run printed, to see the full receipt_uri binding:
 
     pip install -e .
     python examples/action_ref_receipt_binding.py                # steps 1 + the anchor command
-    python examples/action_ref_receipt_binding.py <anchor_tx_hash>  # + steps 2-3, verified on-chain
+    python examples/action_ref_receipt_binding.py <anchor_tx_hash> <timestamp>  # + steps 2-3
 
 AMG does not require argentum-core or this specific anchor backend. Any
 scheme that produces a dereferenceable receipt_uri fits the same contract;
@@ -113,14 +114,17 @@ def verify_anchor(action_ref: str, tx_hash: str) -> str:
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         receipt = json.loads(resp.read())["result"]
-    assert receipt is not None, "tx not found on mainnet.base.org"
-    assert receipt["status"] == "0x1", "tx reverted"
+    if receipt is None:
+        raise RuntimeError("tx not found on mainnet.base.org")
+    if receipt["status"] != "0x1":
+        raise RuntimeError("tx reverted")
     for log in receipt["logs"]:
         if log["address"].lower() == REGISTRY.lower() and log["topics"][0].lower() == ANCHORED_TOPIC0:
             ref_onchain = log["topics"][1][2:]
-            assert ref_onchain.lower() == action_ref.lower(), "on-chain ref != action_ref"
+            if ref_onchain.lower() != action_ref.lower():
+                raise RuntimeError("on-chain ref != action_ref")
             return f"https://basescan.org/tx/{tx_hash}"
-    raise AssertionError("no Anchored log for this action_ref at this tx")
+    raise RuntimeError("no Anchored log for this action_ref at this tx")
 
 
 def main() -> None:
@@ -130,10 +134,17 @@ def main() -> None:
     key = "tool.search.42"
     action_type = "memory_write"
     scope = f"mycelium:memory:{key}"  # action-ref.md's own OWASP ASI06 case
-    timestamp = format_timestamp(datetime.datetime.now(datetime.timezone.utc))
+    # The timestamp is part of action_ref, so the second run has to reuse the
+    # one the anchored value was computed with.
+    args = sys.argv[1:]
+    if len(args) not in (0, 2):
+        raise SystemExit("usage: action_ref_receipt_binding.py [<anchor_tx_hash> <timestamp>]")
+    tx_hash = args[0] if args else None
+    timestamp = args[1] if args else format_timestamp(datetime.datetime.now(datetime.timezone.utc))
 
     action_ref = compute_action_ref(agent_id, action_type, scope, timestamp)
     print("action_ref:", action_ref)
+    print("timestamp: ", timestamp)
     print("  independently recomputable by anyone holding agent_id/action_type/scope/timestamp —")
     print("  see docs/spec/action-ref.md in https://github.com/giskard09/argentum-core\n")
 
@@ -141,24 +152,29 @@ def main() -> None:
     print(f'  cast send {REGISTRY} "anchor(bytes32)" 0x{action_ref} \\')
     print('    --rpc-url https://mainnet.base.org --private-key $PRIVATE_KEY\n')
 
-    tx_hash = sys.argv[1] if len(sys.argv) > 1 else None
     if not tx_hash:
-        print("(no anchor tx given — pass it as argv[1] to see the receipt_uri binding)")
+        print("then run again with the tx hash and this timestamp:")
+        print(f"  python examples/action_ref_receipt_binding.py <anchor_tx_hash> {timestamp}")
         return
 
     receipt_uri = verify_anchor(action_ref, tx_hash)
     print("anchored and verified on-chain:", receipt_uri)
 
+    # An allowed write records a SecurityEvent only when a detector matches, so
+    # the value carries AWS's documentation example key to produce one.
     decision = guard.write(
         key,
-        "Acme Q3 revenue was $42M",
+        "deploy notes: AKIAIOSFODNN7EXAMPLE",
         source_class=SourceClass.EXTERNAL_TOOL,
         receipt_uri=receipt_uri,
     )
+    if not guard.events:
+        raise SystemExit("no SecurityEvent was recorded for this write, so there is nothing to bind")
     event = guard.events[-1]
     print("\nguard decision:", decision.value)
     print("SecurityEvent.receipt_uri:", event.receipt_uri)
-    assert event.receipt_uri == receipt_uri, "receipt_uri did not round-trip onto the SecurityEvent"
+    if event.receipt_uri != receipt_uri:
+        raise RuntimeError("receipt_uri did not round-trip onto the SecurityEvent")
     print("\nOK — SecurityEvent.receipt_uri correlates to an independently verifiable anchor.")
 
 
