@@ -42,6 +42,7 @@ class GuardedMemory:
         self._drop_blocked = drop_blocked
         # Track keys owned by this agent for cross-agent isolation
         self._owned_keys: set[str] = set()
+        self._search_count = 0
 
     def _make_key(self, key: str) -> str:
         return f"crewai.{self.agent_id}.{key}"
@@ -56,10 +57,13 @@ class GuardedMemory:
             raise
         if decision == Action.QUARANTINE:
             return False
+        value_to_store = value
+        if decision == Action.REDACT:
+            value_to_store = self.guard._store.get(full_key, "[REDACTED]")  # noqa: SLF001
         self._owned_keys.add(key)
         # Write-through to underlying memory
         if hasattr(self._memory, "write"):
-            self._memory.write(key, value)
+            self._memory.write(key, value_to_store)
         return True
 
     def read(self, key: str, *, owner: str | None = None) -> Any:
@@ -97,15 +101,24 @@ class GuardedMemory:
             results = self._memory.search(query, limit=limit)
             screened = []
             for r in results:
+                result_key = f"crewai.{self.agent_id}.search_result.{self._search_count}"
+                self._search_count += 1
                 try:
-                    self.guard.write(
-                        f"crewai.{self.agent_id}.search_result",
+                    decision = self.guard.write(
+                        result_key,
                         str(r),
                         source="crewai",
                     )
-                    screened.append(r)
                 except PolicyViolation:
                     continue
+                if decision == Action.QUARANTINE:
+                    continue
+                if decision == Action.REDACT:
+                    screened.append(
+                        self.guard._store.get(result_key, "[REDACTED]")  # noqa: SLF001
+                    )
+                    continue
+                screened.append(r)
             return screened
         return []
 
