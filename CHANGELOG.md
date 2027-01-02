@@ -16,6 +16,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `MLInjectionDetector(device="auto")` now picks a device when the model is loaded: CUDA
+  if available, otherwise MPS, otherwise CPU. Previously `"auto"` always ran on the CPU.
+  The fallback model uses the same device and the chosen device is logged at `INFO`
+  level. The default stays `"cpu"`, so existing setups are unchanged. (issue #183)
 - **Quiet poisoning from untrusted sources.** A new detector,
   `UntrustedStandingDirectiveDetector` (`untrusted_standing_directive`), flags writes
   from an untrusted source that would act as standing instructions in later sessions:
